@@ -180,16 +180,32 @@ function taskFromParse(p, raw) {
 }
 
 function parseOptions(source) {
-  const opts = { title: "Today's Agenda", days: 14 };
+  const opts = { title: "Today's Agenda", days: 14, hideHeader: false, hideTitle: false, showFinishedTasks: false };
   (source || '').split('\n').forEach((line) => {
     const m = line.match(/^\s*([a-zA-Z]+)\s*:\s*(.+?)\s*$/);
     if (!m) return;
     const k = m[1].toLowerCase();
     if (k === 'title') opts.title = m[2];
     else if (k === 'days') opts.days = Math.max(1, parseInt(m[2], 10) || 14);
+    else if (k === 'date') {
+      const date = moment(m[2].trim(), 'YYYY-MM-DD', true);
+      if (date.isValid()) opts.date = date.format('YYYY-MM-DD');
+    }
+    else if (k === 'hideheader') {
+      const v = m[2].trim().toLowerCase();
+      opts.hideHeader = v === 'true' || v === 'yes' || v === '1';
+    }
+    else if (k === 'hidetitle') {
+      const v = m[2].trim().toLowerCase();
+      opts.hideTitle = v === 'true' || v === 'yes' || v === '1';
+    }
     else if (k === 'events') {
       const v = m[2].trim().toLowerCase();
       opts.events = v === 'true' || v === 'yes' || v === '1';
+    }
+    else if (k === 'showfinishedtasks') {
+      const v = m[2].trim().toLowerCase();
+      opts.showFinishedTasks = v === 'true' || v === 'yes' || v === '1';
     }
   });
   return opts;
@@ -783,14 +799,13 @@ class AgendaController {
     this.collapsed = new Set(); // section labels the user has collapsed
   }
 
-  relDate(dateStr) {
+  relDate(dateStr, reference = moment().startOf('day')) {
     const d = moment(dateStr, ['YYYY-MM-DD', moment.ISO_8601]);
-    const today = moment().startOf('day');
-    const diff = d.clone().startOf('day').diff(today, 'days');
+    const diff = d.clone().startOf('day').diff(reference, 'days');
     if (diff === 0) return 'Today';
     if (diff === 1) return 'Tomorrow';
     if (diff === -1) return 'Yesterday';
-    return d.year() === today.year() ? d.format('MMM D') : d.format('MMM D, YYYY');
+    return d.year() === reference.year() ? d.format('MMM D') : d.format('MMM D, YYYY');
   }
 
   sameDay(dateStr, m) {
@@ -839,8 +854,16 @@ class AgendaController {
     const cfg = this.plugin.getConfig();
     const all = this.plugin.getTasks(cfg);
     const active = all.filter((t) => !t.done);
-    const today = moment().startOf('day');
+    const today = this.opts.date
+      ? moment(this.opts.date, 'YYYY-MM-DD', true).startOf('day')
+      : moment().startOf('day');
     const todayStr = today.format('YYYY-MM-DD');
+    const finishedOnDate = (t) => t.done && (
+      (t.completed && t.completed.slice(0, 10) === todayStr) || t.instances.includes(todayStr)
+    );
+    const listedTasks = this.opts.showFinishedTasks
+      ? active.concat(all.filter(finishedOnDate))
+      : active;
     // Finished today: a completed task stamped today, or a recurring occurrence dated today.
     const doneToday = all.filter((t) => (t.done && t.completed && t.completed.slice(0, 10) === todayStr)
       || t.instances.includes(todayStr)).length;
@@ -855,7 +878,7 @@ class AgendaController {
       eventBuckets = this.plugin.bucketCalendarEvents(
         this.plugin.getCalendarEvents(),
         todayStr,
-        !!this.plugin.settings.hideFinishedEventsToday
+        !!this.plugin.settings.hideFinishedEventsToday && today.isSame(moment(), 'day')
       );
     }
 
@@ -864,9 +887,13 @@ class AgendaController {
     const past = (d) => d && moment(d, ['YYYY-MM-DD', moment.ISO_8601]).isBefore(today, 'day');
     const overdue = active.filter((t) => past(t.due));
     const unplanned = active.filter((t) => !t.due && !t.scheduled);
+    const listedOverdue = listedTasks.filter((t) => past(t.due));
+    const listedUnplanned = listedTasks.filter((t) => !t.due && !t.scheduled);
     // Scheduled for a day that's gone and still open: it carries into today rather than
     // falling between sections. Overdue tasks already have a home, so they stay there.
     const todoToday = active.filter((t) => this.sameDay(t.scheduled, today) || this.sameDay(t.due, today)
+      || (past(t.scheduled) && !past(t.due)));
+    const listedToday = listedTasks.filter((t) => this.sameDay(t.scheduled, today) || this.sameDay(t.due, today)
       || (past(t.scheduled) && !past(t.due)));
     const todayEvents = eventsFor(today);
 
@@ -874,20 +901,20 @@ class AgendaController {
     el.empty();
     const root = el.createDiv({ cls: 'fw-agenda' });
 
-    const now = moment();
-    const dl = root.createDiv({ cls: 'fw-agenda__dateline' });
-    dl.createSpan({ text: now.format('MMMM') });
-    dl.createSpan({ cls: 'fw-sep', text: '•' });
-    dl.createSpan({ text: now.format('D') });
-    dl.createSpan({ cls: 'fw-sep', text: '•' });
-    dl.createSpan({ text: now.format('YYYY') });
-    if (doneToday) {
+    if (!this.opts.hideHeader) {
+      const dl = root.createDiv({ cls: 'fw-agenda__dateline' });
+      dl.createSpan({ text: today.format('MMMM') });
       dl.createSpan({ cls: 'fw-sep', text: '•' });
-      dl.createSpan({ cls: 'fw-agenda__done', text: `${doneToday} done` });
+      dl.createSpan({ text: today.format('D') });
+      dl.createSpan({ cls: 'fw-sep', text: '•' });
+      dl.createSpan({ text: today.format('YYYY') });
+      if (doneToday) {
+        dl.createSpan({ cls: 'fw-sep', text: '•' });
+        dl.createSpan({ cls: 'fw-agenda__done', text: `${doneToday} done` });
+      }
     }
 
-    root.createDiv({ cls: 'fw-agenda__title', text: this.opts.title });
-
+    if (!this.opts.hideTitle) root.createDiv({ cls: 'fw-agenda__title', text: this.opts.title });
     // clickable, colored stat tiles that filter the list
     const stats = root.createDiv({ cls: 'fw-agenda__stats' });
     const tile = (num, label, key) => {
@@ -934,28 +961,28 @@ class AgendaController {
 
     // list — filtered by the active tile, or the full agenda
     if (this.filter === 'todo') {
-      todoToday.length
-        ? this.renderSection(root, 'Today', todoToday, cfg, false)
+      listedToday.length
+        ? this.renderSection(root, 'Today', listedToday, cfg, false)
         : this.empty(root, 'No tasks for today.');
     } else if (this.filter === 'events') {
       todayEvents.length
         ? this.renderSection(root, 'Events', todayEvents, cfg, false)
         : this.empty(root, 'Nothing on the calendar today.');
     } else if (this.filter === 'overdue') {
-      overdue.length ? this.renderSection(root, 'Overdue', overdue, cfg, true) : this.empty(root, 'Nothing overdue.');
+      listedOverdue.length ? this.renderSection(root, 'Overdue', listedOverdue, cfg, true) : this.empty(root, 'Nothing overdue.');
     } else if (this.filter === 'unplanned') {
-      unplanned.length ? this.renderSection(root, 'Unplanned', unplanned, cfg, false, true) : this.empty(root, 'No unplanned tasks.');
+      listedUnplanned.length ? this.renderSection(root, 'Unplanned', listedUnplanned, cfg, false, true) : this.empty(root, 'No unplanned tasks.');
     } else {
       let any = false;
-      if (unplanned.length) { this.renderSection(root, 'Unplanned', unplanned, cfg, false, true); any = true; }
-      if (overdue.length) { this.renderSection(root, 'Overdue', overdue, cfg, true); any = true; }
+      if (listedUnplanned.length) { this.renderSection(root, 'Unplanned', listedUnplanned, cfg, false, true); any = true; }
+      if (listedOverdue.length) { this.renderSection(root, 'Overdue', listedOverdue, cfg, true); any = true; }
       // Show once: a task lands only in the first section it qualifies for; its other
       // date still reads in the meta line, so nothing is lost by dropping the repeat.
       const once = !!this.plugin.settings.showOnce;
-      const shown = new Set(overdue);
+      const shown = new Set(listedOverdue);
       for (let i = 0; i < this.opts.days; i++) {
         const day = today.clone().add(i, 'days');
-        let items = i === 0 ? todoToday : active.filter((t) => this.sameDay(t.scheduled, day) || this.sameDay(t.due, day));
+        let items = i === 0 ? listedToday : listedTasks.filter((t) => this.sameDay(t.scheduled, day) || this.sameDay(t.due, day));
         if (once) {
           items = items.filter((t) => !shown.has(t));
           items.forEach((t) => shown.add(t));
@@ -1033,13 +1060,14 @@ class AgendaController {
   }
 
   renderTask(root, task, cfg) {
-    const row = root.createDiv({ cls: 'fw-task' });
+    const row = root.createDiv({ cls: 'fw-task' + (task.done ? ' is-done' : '') });
     const dots = row.createDiv({ cls: 'fw-task__dots' });
     const statusColor = (cfg.statusMap[task.status] && cfg.statusMap[task.status].color) || '#808080';
     const prioColor = (cfg.prioMap[task.priority] && cfg.prioMap[task.priority].color) || '#cccccc';
     const statusEl = dots.createDiv({ cls: 'fw-task__status' });
     statusEl.style.borderColor = statusColor;
-    statusEl.setAttribute('aria-label', 'Toggle done');
+    if (task.done) statusEl.style.backgroundColor = statusColor;
+    statusEl.setAttribute('aria-label', task.done ? 'Mark as not done' : 'Mark as done');
     statusEl.addEventListener('click', async (e) => {
       e.stopPropagation();
       await this.plugin.toggleStatus(task, cfg);
@@ -1051,6 +1079,7 @@ class AgendaController {
 
     const body = row.createDiv({ cls: 'fw-task__body' });
     const titleEl = body.createDiv({ cls: 'fw-task__title', text: task.title });
+    if (task.done) titleEl.style.textDecoration = 'line-through';
     titleEl.addEventListener('click', (e) => this.plugin.openTask(task.file, e));
     // Chromium fires `auxclick`, not `click`, for the middle button, and its own
     // mousedown default starts autoscroll — so both handlers are needed.
@@ -1075,8 +1104,9 @@ class AgendaController {
       meta.createSpan({ cls: 'fw-sep', text: '·' });
     };
     // Order is fixed: scheduled (when you'll do it) before due (when it's owed).
-    if (task.scheduled) part('scheduled', this.relDate(task.scheduled));
-    if (task.due) part('due', this.relDate(task.due));
+    const reference = this.opts.date ? moment(this.opts.date, 'YYYY-MM-DD', true).startOf('day') : moment().startOf('day');
+    if (task.scheduled) part('scheduled', this.relDate(task.scheduled, reference));
+    if (task.due) part('due', this.relDate(task.due, reference));
     if (task.priority && task.priority !== 'none') {
       part('priority', (cfg.prioMap[task.priority] && cfg.prioMap[task.priority].label) || task.priority);
     }

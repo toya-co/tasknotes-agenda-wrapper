@@ -198,6 +198,7 @@ body.theme-dark.forest-theme-light .fw-agenda {
   transition: background 120ms ease;
 }
 .fw-task__status:hover { background: var(--background-modifier-border); }
+.fw-task.is-done .fw-task__status:hover { opacity: 0.75; }
 .fw-task__priority {
   width: 9px;
   height: 9px;
@@ -213,6 +214,8 @@ body.theme-dark.forest-theme-light .fw-agenda {
   cursor: pointer;
 }
 .fw-task__title:hover { color: var(--text-accent); text-decoration: underline; }
+.fw-task.is-done .fw-task__title { text-decoration: line-through; color: var(--text-muted); }
+.fw-task.is-done .fw-task__title:hover { text-decoration: line-through underline; color: var(--text-accent); }
 
 .fw-task__meta {
   font-size: 12px;
